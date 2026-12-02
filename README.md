@@ -1,10 +1,8 @@
 # SaaS Integration Reliability & Support Troubleshooting
 
-> **Synthetic local work sample. All systems, records, failures, and outcomes are fictional; no real customer or production integration is represented.**
+An account update can reach a support system twice, arrive after a newer version, or succeed without leaving the expected entitlement in the target. The support team needs to know which version was applied, what failed, and whether the target still agrees with the source.
 
-This repository demonstrates the analysis and support judgment behind a small account-to-support entitlement integration. A CRM-like source owns fictional account state; a support-entitlement target receives a deterministic transformation with source version, event identity, and correlation lineage retained for investigation.
-
-The emphasis is not code volume. It is the ability to make integration behavior explainable: define contracts, resolve mapping precedence, prevent duplicate or stale writes, bound retries, preserve dead-letter and replay history, reconcile complete state, and hand useful evidence to support.
+This synthetic local work sample follows fictional account and entitlement updates through a CRM-like source and a support target. It preserves source versions, event identifiers and correlated attempts, then checks the final target against the latest valid source state.
 
 ## Execution authority
 

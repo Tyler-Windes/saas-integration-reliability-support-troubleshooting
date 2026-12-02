@@ -84,10 +84,6 @@ Reconciliation is more than a row-count check. It compares the latest valid sour
 
 The support handoff joins the same evidence used during execution: correlation, event and version, mapping decision, target attempts, terminal disposition, dead-letter or replay lineage, and final reconciliation. The runbook routes common symptoms through inspection, classification, safe action, escalation, and closure evidence. Three synthetic walkthroughs cover authentication rejection, exhausted service unavailability with replay, and a detected field mismatch repaired from the latest valid source state through an explicit test-only path.
 
-## What this work demonstrates
-
-This work sample adds system-to-system analysis and troubleshooting proof: executable API communication, contract mapping, transformation precedence, idempotency, event ordering, bounded retries, dead-letter recovery, correlation lineage, and full-state reconciliation. The emphasis is integration and support judgment, not a software-engineering identity.
-
 ## Limitations
 
 The source and target are local mocks using fictional, non-personal data. Authentication is a local test assumption, not a production security design. Failure recovery and reconciliation show deterministic behavior in a controlled exercise; they do not establish client delivery, production reliability, service-level performance, scale, adoption, savings, or business impact. Execution uses the Python reference orchestrator. The separate n8n workflow is an unexecuted structural draft and is not evidence of n8n proficiency.

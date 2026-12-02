@@ -40,27 +40,42 @@ The committed deterministic run records 12 passing scenarios. Its target-attempt
 
 ## Reproduce locally
 
-Use CPython 3.11. The dependency lock contains exact versions from the accepted local run.
+Use CPython 3.11. Keep the virtual environment and generated files beside the checkout because the validator checks the exact release-file inventory. Run from the repository root:
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --requirement dependency-lock.txt
+$repo = (Get-Location).Path
+$parent = Split-Path -Parent $repo
+$name = Split-Path -Leaf $repo
+$venv = Join-Path $parent "$name-venv"
+$output = Join-Path $parent "$name-local-output"
+$python = Join-Path $venv 'Scripts\python.exe'
+
+py -3.11 -m venv $venv
+& $python -m pip install --requirement (Join-Path $repo 'dependency-lock.txt')
 $env:PORT0003_LOCAL_API_KEY = 'replace-with-local-test-value'
-.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider
-.\.venv\Scripts\python.exe -B validation\validate_repository.py
+& $python -B -m pytest -q -p no:cacheprovider
+& $python -B (Join-Path $repo 'validation\validate_repository.py')
 ```
 
-Unix-like shells can set the same local placeholder with `export PORT0003_LOCAL_API_KEY=replace-with-local-test-value` and invoke the environment's `python` executable.
-
-To regenerate evidence without overwriting the committed proof:
+For a fresh evidence run, use a new output folder and leave the committed files intact. In the same PowerShell session:
 
 ```powershell
-.\.venv\Scripts\python.exe -B 04_Integration_Workflow\reference_orchestrator.py `
-  --fixtures 06_Test_Fixtures\PORT0003_12_Scenario_Test_Matrix.json `
-  --runtime-dir runtime `
-  --evidence-out runtime\execution-and-reconciliation.json `
-  --trace-out runtime\structured-execution-trace.jsonl
+New-Item -ItemType Directory -Path $output -ErrorAction Stop
+$runtime = Join-Path $output 'runtime'
+$evidence = Join-Path $output 'execution-and-reconciliation.json'
+$trace = Join-Path $output 'structured-execution-trace.jsonl'
+
+& $python -B (Join-Path $repo '04_Integration_Workflow\reference_orchestrator.py') --fixtures (Join-Path $repo '06_Test_Fixtures\PORT0003_12_Scenario_Test_Matrix.json') --runtime-dir $runtime --evidence-out $evidence --trace-out $trace
+foreach ($file in 'execution-and-reconciliation.json', 'structured-execution-trace.jsonl') {
+    $generated = Get-FileHash (Join-Path $output $file)
+    $committed = Get-FileHash (Join-Path $repo "evidence\$file")
+    if ($generated.Hash -ne $committed.Hash) { throw "Evidence differs: $file" }
+}
+& $python -B (Join-Path $repo 'validation\validate_repository.py')
+git status --short
 ```
+
+The run should reproduce 12 expected scenarios, three final matching target records and zero remaining exceptions. One replay verifies that the original failed event remains traceable, the recovery attempt is linked, and the final target agrees with the latest valid source.
 
 The `.env.example` file documents only the executed Python path. The n8n draft references separate inbound, state, target, and URL environment variables for structural portability; those references are not a runnable n8n configuration and no credential is embedded.
 

@@ -1,8 +1,10 @@
 # SaaS Integration Reliability & Support Troubleshooting
 
-An account update can reach a support system twice, arrive after a newer version, or succeed without leaving the expected entitlement in the target. The support team needs to know which version was applied, what failed, and whether the target still agrees with the source.
+I built a local FastAPI and SQLite work sample that tests how a support integration recovers from failed delivery and verifies the final target. It uses synthetic events and local mocks.
 
-This synthetic local work sample follows fictional account and entitlement updates through a CRM-like source and a support target. It preserves source versions, event identifiers and correlated attempts, then checks the final target against the latest valid source state.
+- EVENT-0007 received a 429 and succeeded on its second attempt. [Retry trace](https://github.com/Tyler-Windes/saas-integration-reliability-support-troubleshooting/blob/3e982233b4df0029614068d9ebe21409580ae608/evidence/structured-execution-trace.jsonl#L24-L30).
+- EVENT-0008 exhausted three 503 attempts. After recovery, replay succeeded with a new trace linked to the original failure. [Failure trace](https://github.com/Tyler-Windes/saas-integration-reliability-support-troubleshooting/blob/3e982233b4df0029614068d9ebe21409580ae608/evidence/structured-execution-trace.jsonl#L31-L39) and [replay trace](https://github.com/Tyler-Windes/saas-integration-reliability-support-troubleshooting/blob/3e982233b4df0029614068d9ebe21409580ae608/evidence/structured-execution-trace.jsonl#L45-L48).
+- A separate reconciliation check found Normal where the source expected High. Verification after correction returned High. A follow-up exercise also shows an older replay being skipped when the target already holds a newer version. [Field and version evidence](https://tyler-windes.com/assets/project-evidence/integration-decisions.json) and [Portfolio walkthrough](https://tyler-windes.com/projects/saas-integration-reliability-support-troubleshooting.html#retry-result).
 
 ## Execution authority
 

@@ -52,7 +52,9 @@ flowchart TD
     B -- "Yes" --> D{"Contract valid?"}
     D -- "No" --> E["Permanent rejection"]
     D -- "Yes" --> F{"Duplicate event_id?"}
-    F -- "Yes" --> G["DUPLICATE_IGNORED"]
+    F -- "Yes" --> G{"Same payload and finished?"}
+    G -- "Yes" --> R["DUPLICATE_IGNORED"]
+    G -- "No" --> S["Review conflicts and incomplete receipts or follow dead letter"]
     F -- "No" --> H{"Version newer?"}
     H -- "No" --> I["OUT_OF_ORDER_IGNORED"]
     H -- "Yes" --> J["Transform + target call"]
@@ -61,12 +63,18 @@ flowchart TD
     K -- "429/503 before attempt 3" --> M["RETRY_SCHEDULED"]
     M --> J
     K -- "429/503 at attempt 3" --> N["DEAD_LETTERED"]
-    N --> O["Clear modeled fault + eligible replay"]
+    N --> Q{"Original event is still current?"}
+    Q -- "Yes" --> O["Clear modeled fault + eligible replay"]
+    Q -- "No" --> T["Verify newer fields before marking SUPERSEDED"]
     O --> P["Same event_id, linked new correlation"]
-    P --> L
+    P --> U["Read back and resolve or retain for review"]
 ```
 
 **Text alternative:** Authentication and contract checks fail permanently without target calls. Valid events are checked for duplicate identity and newer version, then transformed and delivered. Only modeled 429 and 503 responses retry, for no more than three target calls. Exhausted events enter dead letter and can be replayed only after the fault clears, retaining event and correlation lineage.
+
+The integration state service owns the receipt and event registry. After a restart, the orchestrator reads the stored event and original correlation, validates the payload and compares it with the original reservation. A late event cannot reach the target just because the newer source update failed to arrive. When the source is ahead, the workflow checks the mapped business fields, version and last event ID before calling the old item superseded. The target enforces a final version check if an update arrives during recovery.
+
+Incomplete reservations are deliberately visible. The workflow stops for review whether the last delivery failed before the write or the response was lost afterward. The support operator must reconcile that account before any further action.
 
 ## Reconciliation and controlled repair
 

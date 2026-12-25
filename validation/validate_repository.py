@@ -60,6 +60,7 @@ EXPECTED_FILES = (
     "06_Test_Fixtures/PORT0003_12_Scenario_Test_Matrix.json",
     "07_Tests/test_port0003_end_to_end.py",
     "validation/validate_repository.py",
+    "validation/test_event_boundaries.py",
     RESULT_REL,
 )
 
@@ -209,7 +210,7 @@ def topology_gate() -> dict[str, Any]:
     for path in ROOT.rglob("*"):
         if path.is_symlink():
             raise ValidationError(f"Symlink is not allowed: {path.relative_to(ROOT)}")
-    return {"controlled_files": 24, "validation_result": "GENERATED_OR_VERIFIED"}
+    return {"controlled_files": len(EXPECTED_FILES), "validation_result": "GENERATED_OR_VERIFIED"}
 
 
 def structured_gate() -> dict[str, Any]:
@@ -637,7 +638,7 @@ def security_gate() -> dict[str, Any]:
         "credentials": 0,
         "emails": 0,
         "runtime_artifacts": 0,
-        "files_scanned": 24,
+        "files_scanned": len(EXPECTED_FILES),
     }
 
 
@@ -685,7 +686,7 @@ def validation_payload(gate_results: list[dict[str, Any]]) -> dict[str, Any]:
         "n8n_runtime_status": N8N_STATUS,
         "n8n_execution_claim": False,
         "synthetic_nonproduction_boundary": True,
-        "file_count": 24,
+        "file_count": len(EXPECTED_FILES),
         "gate_summary": {"pass": len(gate_results), "fail": 0, "total": len(GATES)},
         "gates": gate_results,
         "tests": {
@@ -743,7 +744,7 @@ def main() -> int:
                 {
                     "terminal": PASS_TERMINAL,
                     "gates": f"PASS_{len(GATES)}_OF_{len(GATES)}",
-                    "files": 24,
+                    "files": len(EXPECTED_FILES),
                     "tests": "PASS_12_OF_12",
                     "reconciliation": "MATCH_3_EXCEPTIONS_0",
                     "n8n_runtime_status": N8N_STATUS,

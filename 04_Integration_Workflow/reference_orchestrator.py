@@ -153,6 +153,12 @@ class TraceRecorder:
         return [entry["stage"] for entry in self.entries if entry["scenario"] == scenario]
 
 
+def canonical_event(event: dict[str, Any]) -> str:
+    body = dict(event)
+    body["product_family"] = normalize_product_family(body["product_family"])
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
 class LocalIntegrationHarness:
     def __init__(self, runtime_dir: Path) -> None:
         runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -179,12 +185,13 @@ class LocalIntegrationHarness:
         self.target_headers = {"X-PORT0003-API-Key": self.target_key}
         self.state_headers = {"X-PORT0003-API-Key": self.state_key}
         self.trace = TraceRecorder()
-        self.events_by_id: dict[str, dict[str, Any]] = {}
 
     async def close(self) -> None:
         await self.source_client.aclose()
         await self.target_client.aclose()
         await self.state_client.aclose()
+        for app in (self.state_app, self.source_app, self.target_app):
+            app.state.connection.close()
 
     async def _record_disposition(
         self,
@@ -227,7 +234,21 @@ class LocalIntegrationHarness:
         name = scenario["name"]
         correlation_id = scenario["correlation_id"]
         synthetic_input = scenario["synthetic_input"]
-        raw_event = dict(synthetic_input["event"])
+        incoming = synthetic_input.get("event")
+        raw_event = dict(incoming) if isinstance(incoming, dict) else {}
+        version = raw_event.get("event_version")
+        if (not re.fullmatch(r"EVENT-[0-9]{4}", str(raw_event.get("event_id")))
+                or not re.fullmatch(r"ACCOUNT-[0-9]{4}", str(raw_event.get("account_id")))
+                or type(version) is not int or not 0 < version < 2**63):
+            reason = ("QUARANTINED_IDENTITY" if synthetic_input.get("authentication") == "VALID"
+                      else "REJECTED_UNAUTHORIZED")
+            ticket = await self.state_client.post(
+                "/state/quarantine", headers=self.state_headers,
+                json={"correlation_id": correlation_id, "reason": reason},
+            )
+            ticket.raise_for_status()
+            self.trace.add(scenario=name, stage=reason, correlation_id=correlation_id, disposition=reason)
+            return {"receipt": ticket.json()["receipt"], "disposition": reason, "attempt_count": 0, "target_state": None}
         event_id = raw_event.get("event_id")
         account_id = raw_event.get("account_id")
         evidence_time = f"T+{scenario['sequence']:04d}"
@@ -239,7 +260,7 @@ class LocalIntegrationHarness:
             account_id=account_id,
         )
 
-        if synthetic_input["authentication"] != "VALID":
+        if synthetic_input.get("authentication") != "VALID":
             disposition = "REJECTED_UNAUTHORIZED"
             await self._record_disposition(
                 event=raw_event,
@@ -261,7 +282,7 @@ class LocalIntegrationHarness:
             return {
                 "disposition": disposition,
                 "attempt_count": 0,
-                "target_state": await self._target_state(account_id),
+                "target_state": None,
             }
 
         try:
@@ -293,7 +314,7 @@ class LocalIntegrationHarness:
             return {
                 "disposition": disposition,
                 "attempt_count": 0,
-                "target_state": await self._target_state(account_id),
+                "target_state": None,
             }
         except (KeyError, ValueError):
             disposition = "REJECTED_UNMAPPABLE"
@@ -316,7 +337,7 @@ class LocalIntegrationHarness:
             return {
                 "disposition": disposition,
                 "attempt_count": 0,
-                "target_state": await self._target_state(account_id),
+                "target_state": None,
             }
 
         reserve = await self.state_client.post(
@@ -327,6 +348,7 @@ class LocalIntegrationHarness:
                 "event_version": validated["event_version"],
                 "account_id": validated["account_id"],
                 "correlation_id": correlation_id,
+                "payload": canonical_event(validated),
                 "replay": False,
                 "original_correlation_id": None,
             },
@@ -361,7 +383,8 @@ class LocalIntegrationHarness:
             return {
                 "disposition": disposition,
                 "attempt_count": 0,
-                "target_state": await self._target_state(account_id),
+                "target_state": (None if disposition == "REVIEW_EVENT_CONFLICT"
+                                 else await self._target_state(account_id)),
             }
 
         current_target = await self._target_state(account_id)
@@ -397,7 +420,22 @@ class LocalIntegrationHarness:
             "/source/accounts/apply", json=validated
         )
         source_response.raise_for_status()
-        self.events_by_id[validated["event_id"]] = validated
+        if source_response.json()["disposition"] != "SOURCE_APPLIED":
+            # Source can be ahead even if its attempted delivery never arrived.
+            reason = ("OUT_OF_ORDER_IGNORED"
+                      if source_response.json()["disposition"] == "SOURCE_OUT_OF_ORDER"
+                      else "REVIEW_INCOMPLETE")
+            await self._record_disposition(
+                event=validated, correlation_id=correlation_id, disposition=reason,
+                attempts=0, final_response=source_response.json()["disposition"],
+                evidence_time=evidence_time,
+            )
+            self.trace.add(
+                scenario=name, stage=reason, correlation_id=correlation_id,
+                event_id=event_id, account_id=account_id, disposition=reason,
+                details={"source_version": source_response.json()["source_version"]},
+            )
+            return {"disposition": reason, "attempt_count": 0, "target_state": current_target}
         self.trace.add(
             scenario=name,
             stage="SOURCE_APPLIED",
@@ -654,20 +692,100 @@ class LocalIntegrationHarness:
         event_id = scenario["synthetic_input"]["event_id"]
         correlation_id = scenario["correlation_id"]
         original_correlation_id = scenario["synthetic_input"]["original_correlation_id"]
-        event = self.events_by_id[event_id]
+        identity = dict(scenario=name, correlation_id=correlation_id,
+                        original_correlation_id=original_correlation_id, event_id=event_id)
+
+        def review(reason: str, attempts: int = 0) -> dict[str, Any]:
+            self.trace.add(**identity, stage=reason, disposition=reason, attempt=attempts)
+            return {"disposition": reason, "attempt_count": attempts, "target_state": None}
+
+        record = await self.state_client.get(
+            f"/state/replay/{event_id}", headers=self.state_headers
+        )
+        if record.status_code == 404:
+            return review("REPLAY_NOT_ELIGIBLE")
+        record.raise_for_status()
+        saved = record.json()
+        if saved["resolution_status"] != "OPEN":
+            return review("REPLAY_NOT_ELIGIBLE")
+        if saved["state"] not in {"DEAD_LETTERED", "REPLAY_ELIGIBLE"}:
+            return review("REVIEW_INCOMPLETE")
+        if (saved["correlation_id"] != original_correlation_id
+                or original_correlation_id == correlation_id):
+            return review("REPLAY_LINEAGE_MISMATCH")
+        event = SOURCE_MODULE.SourceEvent.model_validate_json(saved["event_payload_json"]).model_dump()
+        if event["event_id"] != event_id or canonical_event(event) != saved["original_payload"]:
+            return review("REVIEW_EVENT_CONFLICT")
         account_id = event["account_id"]
-        await self.target_client.delete(
+        evidence_time = f"T+{scenario['sequence']:04d}"
+
+        async def compare() -> tuple[str, dict[str, Any] | None]:
+            """A newer source is safe to close only if every mapped field agrees."""
+            source = await self.source_client.get(f"/source/accounts/{account_id}")
+            if source.status_code == 404:
+                return "REVIEW_SOURCE", None
+            source.raise_for_status()
+            latest = source.json()
+            version = latest["source_version"]
+            target = await self._target_state(account_id)
+            if version < event["event_version"]:
+                return "REVIEW_SOURCE", target
+            expected = map_event(
+                dict(latest, event_id=latest["last_event_id"], event_version=version),
+                correlation_id, evidence_time,
+            )
+            fields = [k for k in expected if k not in {"correlation_id", "updated_at"}]
+            matches = target is not None and all(target[k] == expected[k] for k in fields)
+            if version > event["event_version"]:
+                return ("SUPERSEDED" if matches else "REVIEW_NEWER_STATE"), target
+            if expected != map_event(event, correlation_id, evidence_time):
+                return "REVIEW_SOURCE", target
+            if not target or target["source_version"] < version:
+                return "CAN_REPLAY", target
+            return ("MATCH" if matches else "REVIEW_TARGET"), target
+
+        async def finish(disposition: str, target: dict[str, Any] | None,
+                         http_status: int | None = None) -> dict[str, Any]:
+            attempts = int(http_status is not None)
+            receipt = await self.state_client.post(
+                "/state/replay-resolved", headers=self.state_headers,
+                json={
+                    "event_id": event_id, "account_id": account_id,
+                    "event_version": event["event_version"], "correlation_id": correlation_id,
+                    "original_correlation_id": original_correlation_id,
+                    "disposition": disposition, "attempt_count": attempts,
+                    "final_response": f"HTTP_{http_status}" if attempts else "NO_TARGET_WRITE",
+                    "evidence_timestamp": evidence_time,
+                },
+            )
+            if receipt.status_code == 409:
+                return review("REVIEW_INCOMPLETE", attempts)
+            receipt.raise_for_status()
+            self.trace.add(**identity, account_id=account_id, stage=disposition,
+                           disposition=disposition, attempt=attempts, response_status=http_status)
+            return {"disposition": disposition, "attempt_count": attempts, "target_state": target}
+
+        action, target = await compare()
+        if action == "SUPERSEDED":
+            return await finish(action, target)
+        if action != "CAN_REPLAY":
+            return review("REVIEW_ALREADY_APPLIED" if action == "MATCH" else action)
+
+        cleared = await self.target_client.delete(
             f"/target/test/fault-plan/{event_id}", headers=self.target_headers
         )
+        cleared.raise_for_status()
+        request = {
+            "event_id": event_id, "event_version": event["event_version"],
+            "account_id": account_id, "correlation_id": correlation_id,
+            "payload": canonical_event(event), "replay": True,
+            "original_correlation_id": original_correlation_id,
+        }
         eligible = await self.state_client.post(
-            "/state/replay-eligible",
-            headers=self.state_headers,
-            json={
-                "event_id": event_id,
-                "replay_correlation_id": None,
-                "evidence_timestamp": "T+0012",
-            },
+            "/state/replay-eligible", headers=self.state_headers, json=request
         )
+        if eligible.status_code == 409:
+            return review("REPLAY_NOT_ELIGIBLE")
         eligible.raise_for_status()
         self.trace.add(
             scenario=name,
@@ -678,20 +796,11 @@ class LocalIntegrationHarness:
             account_id=account_id,
         )
         reserve = await self.state_client.post(
-            "/state/reserve",
-            headers=self.state_headers,
-            json={
-                "event_id": event_id,
-                "event_version": event["event_version"],
-                "account_id": account_id,
-                "correlation_id": correlation_id,
-                "replay": True,
-                "original_correlation_id": original_correlation_id,
-            },
+            "/state/reserve", headers=self.state_headers, json=request
         )
         reserve.raise_for_status()
         if not reserve.json()["allowed"]:
-            raise RuntimeError(f"Replay reservation failed: {reserve.json()['disposition']}")
+            return review(reserve.json()["disposition"])
         self.trace.add(
             scenario=name,
             stage="REPLAY_RESERVED",
@@ -700,7 +809,7 @@ class LocalIntegrationHarness:
             event_id=event_id,
             account_id=account_id,
         )
-        entitlement = map_event(event, correlation_id, "T+0012")
+        entitlement = map_event(event, correlation_id, evidence_time)
         response = await self.target_client.put(
             f"/target/entitlements/{account_id}",
             headers=self.target_headers,
@@ -730,44 +839,14 @@ class LocalIntegrationHarness:
             attempt=1,
             response_status=response.status_code,
         )
-        if response.status_code != 200:
-            raise RuntimeError(f"Modeled replay did not resolve: HTTP {response.status_code}")
-        disposition = "RESOLVED_AFTER_REPLAY"
-        await self._record_disposition(
-            event=event,
-            correlation_id=correlation_id,
-            original_correlation_id=original_correlation_id,
-            disposition=disposition,
-            attempts=1,
-            final_response="HTTP_200",
-            evidence_time="T+0012",
-        )
-        resolved = await self.state_client.post(
-            "/state/replay-resolved",
-            headers=self.state_headers,
-            json={
-                "event_id": event_id,
-                "replay_correlation_id": correlation_id,
-                "evidence_timestamp": "T+0012",
-            },
-        )
-        resolved.raise_for_status()
-        self.trace.add(
-            scenario=name,
-            stage=disposition,
-            correlation_id=correlation_id,
-            original_correlation_id=original_correlation_id,
-            event_id=event_id,
-            account_id=account_id,
-            disposition=disposition,
-            attempt=1,
-            response_status=200,
-        )
-        return {
-            "disposition": disposition,
-            "attempt_count": 1,
-            "target_state": await self._target_state(account_id),
-        }
+        # A competing event can arrive after the initial check. Count rejected
+        # requests as attempts and inspect current values before closing the item.
+        latest, target = await compare()
+        if response.status_code in {200, 409} and latest == "SUPERSEDED":
+            return await finish("SUPERSEDED", target, response.status_code)
+        if response.status_code == 200 and latest == "MATCH":
+            return await finish("RESOLVED_AFTER_REPLAY", target, response.status_code)
+        return review("REVIEW_INCOMPLETE", 1)
 
     async def reconcile(self) -> dict[str, Any]:
         source_response = await self.source_client.get("/source/accounts")

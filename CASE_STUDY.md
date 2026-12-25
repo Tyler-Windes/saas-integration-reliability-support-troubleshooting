@@ -1,10 +1,8 @@
-# SaaS Integration Reliability & Support Troubleshooting
+# SaaS integration reliability and support troubleshooting
 
-> **SYNTHETIC LOCAL INTEGRATION DEMO — NOT A REAL CLIENT OR PRODUCTION INTEGRATION**
+When an account update fails, how can support tell whether to retry it, correct the data or leave a newer update alone?
 
-A fictional CRM-like source owns account status, contract state, support tier, region, and product family. A fictional support system needs a dependable entitlement record that answers a practical question: what support coverage should this account receive now, and why?
-
-The work focuses on the analysis between those systems. It turns two data contracts into explicit mapping rules, makes failure behavior observable, and gives support staff a repeatable way to distinguish a bad request from a transient dependency problem or a state mismatch. All services, records, failures, and results are local and synthetic.
+I mapped account status, contract state, support tier, region and product family from a CRM to the support system that determines coverage. The integration checks both records and logs each attempt so the person investigating can see what changed and why. The services run locally with fictional accounts and controlled failures.
 
 ## Source-to-target architecture
 

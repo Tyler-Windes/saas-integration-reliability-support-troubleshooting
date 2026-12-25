@@ -4,6 +4,13 @@
 
 Use the correlation trail, event ledger, target attempt history, dead-letter state, and reconciliation output together. Do not diagnose from a single status message, edit generated evidence, expose the local API key, or make a direct target change merely to make reconciliation appear clean.
 
+## Decide whether another delivery is safe
+
+1. Find the event ID, account and original correlation. Retain the open item if any identifier disagrees. Use a fresh correlation for any recovery attempt.
+2. Read the source before reusing a payload. If it is ahead, compare the current version, last event ID, entitlement, priority, coverage and product scope with the target. A complete match closes the older event as SUPERSEDED. A mismatch leaves it open for review.
+3. When the event is still current and the target is behind, confirm the original fault is cleared before a single linked replay. Count a rejected HTTP 409 as an attempt. Read the latest source and target again. A newer matching pair can close the obsolete item without another write.
+4. For REVIEW_INCOMPLETE, stop automatic delivery. Compare the reservation, target version, last event ID, actual fields and attempt receipts. A target may already contain the update after a lost response. Record the discrepancy and route it to the integration owner. Never edit the ledger or discard a receipt to force a retry.
+
 ## Runbook topics
 
 ### 1. Unauthorized request
@@ -11,7 +18,7 @@ Use the correlation trail, event ledger, target attempt history, dead-letter sta
 - **Symptom:** The integration request is rejected before transformation or target delivery, normally with an unauthorized response and a permanent rejection disposition.
 - **Evidence to inspect:** Correlation identifier, authentication result, request route, rejection reason, target-call count, and the absence of a retry or dead-letter transition.
 - **Likely classification:** Permanent authentication rejection caused by a missing or incorrect local test key, an incorrect header, or a caller using the wrong endpoint.
-- **Diagnostic sequence:** Locate the correlation trail; confirm that authentication failed before contract validation; confirm zero target attempts; compare the caller's header name and local environment source with the documented placeholder without printing the secret; then verify that no downstream state changed.
+- **Diagnostic sequence:** Locate the correlation trail; confirm that authentication failed before contract validation; confirm zero target reads and writes; compare the caller's header name and local environment source with the documented placeholder without printing the secret; then verify that no downstream state changed.
 - **Safe action:** Correct the local test configuration or caller header, keep the key outside source and logs, and repeat the synthetic request through the normal source path.
 - **Escalation condition:** Escalate when a correctly configured caller is still rejected, the key appears in evidence, the target was called after failed authentication, or authentication behavior differs across clean local runs.
 - **Closure evidence:** A correctly authenticated synthetic request reaches contract processing exactly once, the failed request remains traceable, no secret is exposed, and no unauthorized target write occurred.

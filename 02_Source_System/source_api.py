@@ -86,7 +86,7 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
                 event_id TEXT PRIMARY KEY,
                 account_id TEXT NOT NULL,
                 event_version INTEGER NOT NULL,
-                disposition TEXT NOT NULL
+                disposition TEXT NOT NULL, original_payload TEXT NOT NULL
             );
             """
         )
@@ -101,7 +101,7 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
     def apply_event(event: SourceEvent) -> SourceApplyResult:
         with lock:
             prior_event = connection.execute(
-                "SELECT disposition FROM source_event_ledger WHERE event_id = ?",
+                "SELECT disposition, original_payload FROM source_event_ledger WHERE event_id = ?",
                 (event.event_id,),
             ).fetchone()
             current = connection.execute(
@@ -109,6 +109,8 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
                 (event.account_id,),
             ).fetchone()
             if prior_event is not None:
+                if prior_event["original_payload"] != event.model_dump_json():
+                    raise HTTPException(status_code=409, detail="Event content changed. Review the source.")
                 if current is None:
                     raise HTTPException(status_code=409, detail="Source ledger/account inconsistency")
                 return SourceApplyResult(
@@ -120,8 +122,8 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
 
             if current is not None and event.event_version <= int(current["source_version"]):
                 connection.execute(
-                    "INSERT INTO source_event_ledger VALUES (?, ?, ?, ?)",
-                    (event.event_id, event.account_id, event.event_version, "SOURCE_OUT_OF_ORDER"),
+                    "INSERT INTO source_event_ledger VALUES (?, ?, ?, ?, ?)",
+                    (event.event_id, event.account_id, event.event_version, "SOURCE_OUT_OF_ORDER", event.model_dump_json()),
                 )
                 return SourceApplyResult(
                     disposition="SOURCE_OUT_OF_ORDER",
@@ -161,8 +163,8 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
                     ),
                 )
                 connection.execute(
-                    "INSERT INTO source_event_ledger VALUES (?, ?, ?, ?)",
-                    (event.event_id, event.account_id, event.event_version, "SOURCE_APPLIED"),
+                    "INSERT INTO source_event_ledger VALUES (?, ?, ?, ?, ?)",
+                    (event.event_id, event.account_id, event.event_version, "SOURCE_APPLIED", event.model_dump_json()),
                 )
                 connection.execute("COMMIT")
             except Exception:

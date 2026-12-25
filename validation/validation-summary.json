@@ -5,7 +5,7 @@
   },
   "execution_authority": "PYTHON_REFERENCE_ORCHESTRATOR",
   "external_actions": 0,
-  "file_count": 24,
+  "file_count": 25,
   "final_reconciliation": {
     "FIELD_MISMATCH": 0,
     "MATCH": 3,
@@ -21,7 +21,7 @@
   "gates": [
     {
       "evidence": {
-        "controlled_files": 24,
+        "controlled_files": 25,
         "validation_result": "GENERATED_OR_VERIFIED"
       },
       "gate": 1,
@@ -169,7 +169,7 @@
         "absolute_paths": 0,
         "credentials": 0,
         "emails": 0,
-        "files_scanned": 24,
+        "files_scanned": 25,
         "runtime_artifacts": 0
       },
       "gate": 13,
@@ -179,7 +179,7 @@
     {
       "evidence": {
         "broken_links": 0,
-        "relative_links_checked": 9
+        "relative_links_checked": 13
       },
       "gate": 14,
       "name": "Local relative-link integrity",

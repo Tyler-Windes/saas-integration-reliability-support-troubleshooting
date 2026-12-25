@@ -1,6 +1,18 @@
-# Delivery recovery and field reconciliation
+# Is this account update safe to resend?
 
-I built and use a FastAPI and SQLite integration. In this repository I tested whether an access update could be replayed safely after a failed delivery and checked whether the stored fields matched the source after a successful response.
+I built a FastAPI and SQLite integration for a support team deciding what to do after an account update goes wrong. The same symptom can call for a retry, a correction or no change at all.
+
+| What happened | What to check | Decision |
+| --- | --- | --- |
+| Three attempts failed | EVENT-0008 and the latest account version | Replay only when the event still describes the current account. Follow TRACE-0009 into TRACE-0012 in the [original trace](evidence/structured-execution-trace.jsonl). |
+| A newer update arrived | ACCOUNT-1003 now has version 2, EVENT-5100 and Urgent priority | Verify every mapped field. If the records agree, close the older event as superseded without sending another update. [Run the recovery checks](#additional-recovery-checks). |
+| The request succeeded but the saved priority was Normal | EVENT-0007 should have mapped to High | Compare the target with the latest source, correct the wrong field and read it back. [Inspect the reconciliation](evidence/execution-and-reconciliation.json). |
+
+These are separate local exercises. The newer-update case starts from the same failure and introduces a second event before recovery.
+
+## When a repeat needs review
+
+The workflow compares the event ID, account, version and normalized payload. A complete repeat of a finished delivery gets no new write. A changed payload under the same ID goes to review. If delivery stopped before a receipt was recorded, support must reconcile the current account first. A missing identity gets a separate receipt.
 
 ## Delivery recovery
 
@@ -9,7 +21,7 @@ I built and use a FastAPI and SQLite integration. In this repository I tested wh
 
 ## Stored-value verification
 
-In a separate test, I deliberately changed the stored priority after a successful response. The source showed High and the target showed Normal. After correction I checked the value against the source again. A separate replay check skipped an older update when the target already held a newer version. [Field and version evidence](https://tyler-windes.com/assets/project-evidence/integration-decisions.json) and [Portfolio walkthrough](https://tyler-windes.com/projects/saas-integration-reliability-support-troubleshooting.html#retry-result).
+In a separate test, I deliberately changed the stored priority after a successful response. The source showed High and the target showed Normal. After correction I checked the value against the source again. [Field and version evidence](https://tyler-windes.com/assets/project-evidence/integration-decisions.json) and [Portfolio walkthrough](https://tyler-windes.com/projects/saas-integration-reliability-support-troubleshooting.html#retry-result).
 
 ## Execution authority
 
@@ -57,7 +69,6 @@ $python = Join-Path $venv 'Scripts\python.exe'
 
 py -3.11 -m venv $venv
 & $python -m pip install --requirement (Join-Path $repo 'dependency-lock.txt')
-$env:PORT0003_LOCAL_API_KEY = 'replace-with-local-test-value'
 & $python -B -m pytest -q -p no:cacheprovider
 & $python -B (Join-Path $repo 'validation\validate_repository.py')
 ```
@@ -82,7 +93,21 @@ git status --short
 
 The run should reproduce 12 expected scenarios, three final matching target records and zero remaining exceptions. One replay verifies that the original failed event remains traceable, the recovery attempt is linked, and the final target agrees with the latest valid source.
 
-The `.env.example` file documents only the executed Python path. The n8n draft references separate inbound, state, target, and URL environment variables for structural portability; those references are not a runnable n8n configuration and no credential is embedded.
+The test harness generates temporary local keys in memory. `.env.example` documents configuration for running the mock services separately. The n8n draft references separate inbound, state, target, and URL environment variables for structural portability; those references are not a runnable n8n configuration and no credential is embedded.
+
+## Additional recovery checks
+
+After setup, run the following command from the repository root. Choose a new sibling directory each time. The runner rejects a path inside the checkout so the local test databases cannot alter the release inventory.
+
+~~~powershell
+& $python -B validation/test_event_boundaries.py ../events-01
+~~~
+
+The command also writes `integration-decisions.json` in the new directory. Compare its two account histories with the table above.
+
+The [boundary checks](validation/test_event_boundaries.py) cover 14 identity inputs and 11 recovery cases. Compare the **superseded** case with **race**. In the first, the target already holds the newer event and the workflow sends zero PUT requests. In the second, a newer update lands between the check and the PUT. The target rejects the old request with HTTP 409. The workflow counts that attempt, reads the records again and verifies the newer priority before closing the old item.
+
+In **loss-before** and **loss-after**, the ledger has a reservation but no delivery receipt. Only one account was actually updated. Redelivery stops for review in both cases. See the [support runbook](docs/SUPPORT_RUNBOOK.md) for the next step.
 
 ## Expected validation result
 

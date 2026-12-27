@@ -1,6 +1,6 @@
 # Is this account update safe to resend?
 
-I built a FastAPI and SQLite integration for a support team deciding what to do after an account update goes wrong. The same symptom can call for a retry, a correction or no change at all.
+I built a FastAPI and SQLite integration to test how support should respond when an account update goes wrong. After a successful response, I deliberately changed the saved priority and verified that reconciliation caught it. Compare that correction with an exhausted retry and an older update arriving after a newer one. Each calls for a different response.
 
 | What happened | What to check | Decision |
 | --- | --- | --- |
